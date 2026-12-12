@@ -26,7 +26,7 @@ type Inbound = {
 };
 
 const KEY_NOTE =
-  "Set TWILIO_ACCOUNT_SID and TWILIO_AUTH_TOKEN in the environment before you start the desk. This page never asks you to paste them here.";
+  "Put TWILIO_ACCOUNT_SID and TWILIO_AUTH_TOKEN in number-desk/.env, then start the desk. This page never asks you to paste them here.";
 
 export default function Page() {
   const [session, setSession] = useState<Session | null>(null);
@@ -169,7 +169,7 @@ export default function Page() {
         <p>US local SMS on your own Twilio account. $1.15 a month, $0.0083 per segment each way, plus carrier fees.</p>
       </header>
       {session?.simulated && !connected ? (
-        <p className="banner">Twilio is not connected yet. Set TWILIO_ACCOUNT_SID and TWILIO_AUTH_TOKEN in the environment, then restart the desk.</p>
+        <p className="banner">Twilio is not connected yet. Put TWILIO_ACCOUNT_SID and TWILIO_AUTH_TOKEN in number-desk/.env, then restart the desk.</p>
       ) : null}
       {loadError ? <p className="error">{loadError}</p> : null}
       <div className="grid">

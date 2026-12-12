@@ -1,5 +1,9 @@
 import assert from "node:assert/strict";
+import { mkdtemp, writeFile } from "node:fs/promises";
+import { tmpdir } from "node:os";
+import path from "node:path";
 import { describe, it } from "node:test";
+import { loadEnvConfig } from "@next/env";
 import { chooseLocalNumber, parseAvailable } from "./choose-number";
 import { evaluateSend } from "./compliance";
 import { countSegments } from "./segments";
@@ -43,6 +47,23 @@ describe("A2P 10DLC send gate", () => {
 
   it("blocks when no brand is approved", () => {
     assert.equal(evaluateSend(PN, { ...ready, approvedBrandSids: [] }).ok, false);
+  });
+});
+
+describe("local .env", () => {
+  it("loads the Twilio keys from .env and does not require them in the shell", async () => {
+    const dir = await mkdtemp(path.join(tmpdir(), "number-desk-env-"));
+    const accountSid = `AC${"a".repeat(32)}`;
+    await writeFile(path.join(dir, ".env"), `TWILIO_ACCOUNT_SID=${accountSid}\nTWILIO_AUTH_TOKEN=desk-test-token\n`);
+    const loaded = loadEnvConfig(dir, true, { info() {}, error() {} }, true);
+    assert.equal(loaded.combinedEnv.TWILIO_ACCOUNT_SID, accountSid);
+    assert.equal(loaded.combinedEnv.TWILIO_AUTH_TOKEN, "desk-test-token");
+    assert.equal(
+      loaded.loadedEnvFiles.some((file) => file.path === ".env" || file.path.endsWith(`${path.sep}.env`)),
+      true,
+    );
+    if (process.env.TWILIO_ACCOUNT_SID === accountSid) delete process.env.TWILIO_ACCOUNT_SID;
+    if (process.env.TWILIO_AUTH_TOKEN === "desk-test-token") delete process.env.TWILIO_AUTH_TOKEN;
   });
 });
 
