@@ -1,24 +1,23 @@
 import { evaluateSend } from "@/lib/compliance";
 import { json, rejectCrossSite } from "@/lib/http";
-import { countSegments, partCost } from "@/lib/segments";
-import { deliverSms, listOwnedNumbers, loadCompliance, telnyxKey, TelnyxError } from "@/lib/telnyx";
+import { countSegments, partCost, SMS_PART_USD } from "@/lib/segments";
+import { deliverSms, listOwnedNumbers, loadCompliance, twilioAuth, TwilioError } from "@/lib/twilio";
 import { requireViewer } from "@/lib/viewer";
 
 export const runtime = "nodejs";
 export const dynamic = "force-dynamic";
 
 const E164 = /^\+[1-9]\d{7,14}$/;
+const PART = SMS_PART_USD.toFixed(4);
 
 export async function POST(request: Request) {
   const viewer = await requireViewer(request);
   if (viewer instanceof Response) return viewer;
   const crossSite = rejectCrossSite(request);
   if (crossSite) return crossSite;
-  if (viewer.stage === "preview") {
-    return json({ error: "This preview cannot send SMS on your Telnyx account." }, 403);
-  }
-  const key = telnyxKey();
-  if (!key) return json({ error: "Telnyx API key is not connected." }, 409);
+  if (viewer.stage === "preview") return json({ error: "This preview cannot send SMS on your Twilio account." }, 403);
+  const auth = twilioAuth();
+  if (!auth) return json({ error: "Twilio credentials are not set." }, 409);
 
   let payload: unknown;
   try {
@@ -37,25 +36,21 @@ export async function POST(request: Request) {
   const segments = countSegments(text);
 
   try {
-    const [owned, compliance] = await Promise.all([listOwnedNumbers(fetch, key), loadCompliance(fetch, key)]);
-    if (!owned.some((number) => number.e164 === from)) {
-      return json({ error: "That sender is not a number on this Telnyx account." }, 404);
-    }
-    const decision = evaluateSend(from, compliance);
-    if (!decision.ok) return json({ error: decision.reason, segments: segments.segments, partUsd: "0.004" }, 409);
-    const sent = await deliverSms(fetch, key, from, to, text, true);
-    if (!sent.ok) return json({ error: sent.error, segments: segments.segments, partUsd: "0.004" }, sent.status);
+    const [owned, compliance] = await Promise.all([listOwnedNumbers(fetch, auth), loadCompliance(fetch, auth)]);
+    const sender = owned.find((number) => number.e164 === from);
+    if (!sender) return json({ error: "That sender is not a number on this Twilio account." }, 404);
+    const decision = evaluateSend(sender.sid, compliance);
+    const sent = await deliverSms(fetch, auth, from, to, text, decision);
+    if (!sent.ok) return json({ error: sent.error, segments: segments.segments, partUsd: PART }, sent.status);
     return json({
       id: sent.id,
       segments: segments.segments,
       encoding: segments.encoding,
-      partUsd: "0.004",
+      partUsd: PART,
       estimateUsd: partCost(segments.segments),
     });
   } catch (error) {
-    if (error instanceof TelnyxError) {
-      return json({ error: error.message, segments: segments.segments, partUsd: "0.004" }, error.status);
-    }
+    if (error instanceof TwilioError) return json({ error: error.message, segments: segments.segments, partUsd: PART }, error.status);
     return json({ error: "The desk could not finish that request." }, 500);
   }
 }

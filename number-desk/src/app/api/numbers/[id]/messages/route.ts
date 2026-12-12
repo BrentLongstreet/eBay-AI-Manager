@@ -1,6 +1,6 @@
 import { json } from "@/lib/http";
 import { rememberInbound, storedInbound } from "@/lib/numbers-store";
-import { listInboundMessages, listOwnedNumbers, telnyxKey, TelnyxError } from "@/lib/telnyx";
+import { listInboundMessages, listOwnedNumbers, twilioAuth, TwilioError } from "@/lib/twilio";
 import { ownerKey, requireViewer } from "@/lib/viewer";
 
 export const runtime = "nodejs";
@@ -11,19 +11,18 @@ type RouteContext = { params: Promise<{ id: string }> };
 export async function GET(request: Request, context: RouteContext) {
   const viewer = await requireViewer(request);
   if (viewer instanceof Response) return viewer;
-  if (!telnyxKey()) return json({ connected: false, messages: [] });
+  const auth = twilioAuth();
+  if (!auth) return json({ connected: false, messages: [] });
   const { id } = await context.params;
-  if (!/^[A-Za-z0-9_-]{4,80}$/.test(id)) return json({ error: "Unknown number." }, 404);
-  const key = telnyxKey();
-  if (!key) return json({ connected: false, messages: [] });
+  if (!/^PN[0-9a-fA-F]{32}$/.test(id)) return json({ error: "Unknown number." }, 404);
   const owner = ownerKey(viewer);
   let e164 = "";
   try {
-    const owned = await listOwnedNumbers(fetch, key);
-    const number = owned.find((item) => item.telnyxId === id);
-    if (!number) return json({ error: "That number is not on this Telnyx account." }, 404);
+    const owned = await listOwnedNumbers(fetch, auth);
+    const number = owned.find((item) => item.sid === id);
+    if (!number) return json({ error: "That number is not on this Twilio account." }, 404);
     e164 = number.e164;
-    const live = await listInboundMessages(fetch, key, number.e164);
+    const live = await listInboundMessages(fetch, auth, number.e164);
     for (const message of live) await rememberInbound(owner, number.e164, message);
     const messages = live
       .map((message) => ({
@@ -35,8 +34,8 @@ export async function GET(request: Request, context: RouteContext) {
       .sort((left, right) => right.receivedAt.localeCompare(left.receivedAt));
     return json({ connected: true, messages });
   } catch (error) {
-    const detail = error instanceof TelnyxError ? error.message : "The desk could not load inbound messages.";
-    const status = error instanceof TelnyxError ? error.status : 502;
+    const detail = error instanceof TwilioError ? error.message : "The desk could not load inbound messages.";
+    const status = error instanceof TwilioError ? error.status : 502;
     const cached = e164 ? await storedInbound(owner, e164).catch(() => []) : [];
     return json(
       {

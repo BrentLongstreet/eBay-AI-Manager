@@ -34,8 +34,8 @@ function ucs2(text: string): SegmentCount {
   return { segments: Math.ceil(chars / 67), encoding: "UCS-2" };
 }
 
-export const SMS_PART_USD = 0.004;
+export const SMS_PART_USD = 0.0083;
 
 export function partCost(segments: number): string {
-  return (segments * SMS_PART_USD).toFixed(3);
+  return (segments * SMS_PART_USD).toFixed(4);
 }

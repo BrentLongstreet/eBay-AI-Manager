@@ -12,7 +12,7 @@ type Session = {
 
 type DeskNumber = {
   e164: string;
-  telnyxId: string;
+  sid: string;
   monthlyCost: string | null;
   messaging: "off" | "ready";
   messagingDetail: string;
@@ -26,7 +26,7 @@ type Inbound = {
 };
 
 const KEY_NOTE =
-  "Add your Telnyx API key as TELNYX_API_KEY in the app secret store. This page never asks you to paste it here.";
+  "Set TWILIO_ACCOUNT_SID and TWILIO_AUTH_TOKEN in the environment before you start the desk. This page never asks you to paste them here.";
 
 export default function Page() {
   const [session, setSession] = useState<Session | null>(null);
@@ -46,7 +46,7 @@ export default function Page() {
 
   const connected = session?.connected === true;
   const preview = session?.stage === "preview";
-  const selected = numbers.find((number) => number.telnyxId === selectedId) ?? null;
+  const selected = numbers.find((number) => number.sid === selectedId) ?? null;
   const segments = countSegments(text);
 
   const loadNumbers = useCallback(async () => {
@@ -65,7 +65,7 @@ export default function Page() {
     const rows = Array.isArray(body.numbers) ? (body.numbers as DeskNumber[]) : [];
     setNumbers(rows);
     setNumbersError("");
-    setSelectedId((current) => current || rows[0]?.telnyxId || "");
+    setSelectedId((current) => current || rows[0]?.sid || "");
   }, []);
 
   useEffect(() => {
@@ -91,8 +91,8 @@ export default function Page() {
     });
   }, [connected, loadNumbers]);
 
-  const loadInbox = useCallback(async (telnyxId: string) => {
-    const response = await fetch(`/api/numbers/${encodeURIComponent(telnyxId)}/messages`, { cache: "no-store" });
+  const loadInbox = useCallback(async (sid: string) => {
+    const response = await fetch(`/api/numbers/${encodeURIComponent(sid)}/messages`, { cache: "no-store" });
     const body = await readJson(response);
     const rows = Array.isArray(body.messages) ? (body.messages as Inbound[]) : [];
     setInbox(rows);
@@ -120,14 +120,14 @@ export default function Page() {
       const response = await fetch("/api/numbers", { method: "POST" });
       const body = await readJson(response);
       if (!response.ok) {
-        setBuyError(messageOf(body, "Telnyx did not sell a number."));
+        setBuyError(messageOf(body, "Twilio did not sell a number."));
         return;
       }
       await loadNumbers();
       const bought = body.number as DeskNumber | undefined;
-      if (bought?.telnyxId) setSelectedId(bought.telnyxId);
+      if (bought?.sid) setSelectedId(bought.sid);
     } catch (error: unknown) {
-      setBuyError(error instanceof Error ? error.message : "Telnyx did not sell a number.");
+      setBuyError(error instanceof Error ? error.message : "Twilio did not sell a number.");
     } finally {
       setBuying(false);
     }
@@ -146,14 +146,14 @@ export default function Page() {
       });
       const body = await readJson(response);
       if (!response.ok) {
-        setSendError(messageOf(body, "Telnyx did not send that message."));
+        setSendError(messageOf(body, "Twilio did not send that message."));
         return;
       }
       const count = typeof body.segments === "number" ? body.segments : segments.segments;
-      setSendNote(`Sent ${count} part${count === 1 ? "" : "s"} at $0.004 each.`);
+      setSendNote(`Sent ${count} part${count === 1 ? "" : "s"} at $0.0083 each.`);
       setText("");
     } catch (error: unknown) {
-      setSendError(error instanceof Error ? error.message : "Telnyx did not send that message.");
+      setSendError(error instanceof Error ? error.message : "Twilio did not send that message.");
     } finally {
       setSending(false);
     }
@@ -166,10 +166,10 @@ export default function Page() {
     <main className="desk">
       <header>
         <h1>Number desk</h1>
-        <p>US local SMS on your own Telnyx account. Sole proprietor, no EIN. $1.10 a month, $0.004 per part.</p>
+        <p>US local SMS on your own Twilio account. $1.15 a month, $0.0083 per segment each way, plus carrier fees.</p>
       </header>
       {session?.simulated ? (
-        <p className="banner">This local viewer is simulated. Nothing here is a signed-in Telnyx account.</p>
+        <p className="banner">This local viewer is simulated. Nothing here is a signed-in Twilio account.</p>
       ) : null}
       {loadError ? <p className="error">{loadError}</p> : null}
       <div className="grid">
@@ -177,17 +177,17 @@ export default function Page() {
           <section className="buy">
             <h2>Buy a number</h2>
             <button className="primary" type="button" disabled={buyDisabled} onClick={() => void buy()}>
-              {buying ? "Buying the $1.10 number…" : "Get a number · $1.10/mo"}
+              {buying ? "Buying the $1.15 number…" : "Get a number · $1.15/mo"}
             </button>
             {!connected ? (
-              <p className="note">Get a number stays off until your Telnyx key is connected. {KEY_NOTE}</p>
+              <p className="note">Get a number stays off until your Twilio credentials are set. {KEY_NOTE}</p>
             ) : (
               <p className="note">
-                One click searches your Telnyx account and buys the cheapest US local number that can send and receive SMS.
-                Messaging stays off until 10DLC is approved.
+                One click searches your Twilio account and buys the cheapest US local number that can send and receive SMS.
+                Messaging stays off until A2P 10DLC is approved.
               </p>
             )}
-            {preview ? <p className="note">This preview cannot charge your Telnyx account.</p> : null}
+            {preview ? <p className="note">This preview cannot charge your Twilio account.</p> : null}
             {buyError ? <p className="error">{buyError}</p> : null}
           </section>
           <section>
@@ -198,14 +198,14 @@ export default function Page() {
               </button>
             ) : null}
             {!connected ? (
-              <p className="note">The list stays empty until your Telnyx key is connected. Then it shows each number, messaging status, and monthly cost.</p>
+              <p className="note">The list stays empty until your Twilio credentials are set. Then it shows each number, messaging status, and monthly cost.</p>
             ) : null}
             {numbersError ? <p className="error">{numbersError}</p> : null}
-            {connected && numbers.length === 0 && !numbersError ? <p className="note">No numbers on this Telnyx account yet.</p> : null}
+            {connected && numbers.length === 0 && !numbersError ? <p className="note">No numbers on this Twilio account yet.</p> : null}
             <ul className="number-list">
               {numbers.map((number) => (
-                <li key={number.telnyxId || number.e164}>
-                  <button type="button" aria-pressed={number.telnyxId === selectedId} onClick={() => setSelectedId(number.telnyxId)}>
+                <li key={number.sid || number.e164}>
+                  <button type="button" aria-pressed={number.sid === selectedId} onClick={() => setSelectedId(number.sid)}>
                     <span className="e164">{number.e164}</span>
                     <span className={number.messaging === "ready" ? "meta ready" : "meta off"}>
                       {number.messaging === "ready" ? "Messaging ready" : "Messaging off"}
@@ -225,7 +225,7 @@ export default function Page() {
             <p className="note">
               {connected
                 ? "Select a number to send and to read inbound texts."
-                : "Send and receive stay off until your Telnyx key is connected."}
+                : "Send and receive stay off until your Twilio credentials are set."}
             </p>
           )}
           <label>
@@ -251,27 +251,27 @@ export default function Page() {
           </label>
           <p className="note">
             {segments.segments === 0
-              ? "A blank message is 0 parts. SMS is $0.004 per part, plus carrier fees."
-              : `${segments.segments} ${segments.encoding} part${segments.segments === 1 ? "" : "s"} · $0.004 per part · about $${partCost(segments.segments)} before carrier fees.`}
+              ? "A blank message is 0 segments. SMS is $0.0083 per segment each way, plus carrier fees."
+              : `${segments.segments} ${segments.encoding} segment${segments.segments === 1 ? "" : "s"} · $0.0083 each way · about $${partCost(segments.segments)} before carrier fees.`}
           </p>
           <button className="primary" type="button" disabled={sendDisabled} onClick={() => void send()}>
-            {sending ? "Sending…" : segments.segments > 0 ? `Send · ${segments.segments} part${segments.segments === 1 ? "" : "s"} · $0.004` : "Send"}
+            {sending ? "Sending…" : segments.segments > 0 ? `Send · ${segments.segments} segment${segments.segments === 1 ? "" : "s"} · $0.0083` : "Send"}
           </button>
-          {!connected ? <p className="note">Send stays off until your Telnyx key is connected. After that it still waits for an approved sole-proprietor brand, an active campaign, and an assignment for this number.</p> : null}
+          {!connected ? <p className="note">Send stays off until your Twilio credentials are set. After that it still waits until A2P 10DLC is approved and this number is on that campaign.</p> : null}
           {sendError ? <p className="error">{sendError}</p> : null}
           {sendNote ? <p className="ok">{sendNote}</p> : null}
           <h2>Inbound</h2>
           {connected && selected ? (
-            <button className="secondary" type="button" onClick={() => void loadInbox(selected.telnyxId)}>
+            <button className="secondary" type="button" onClick={() => void loadInbox(selected.sid)}>
               Refresh inbound
             </button>
           ) : null}
           {!connected ? (
-            <p className="note">Inbound messages stay hidden until your Telnyx key is connected. After that, this list shows the sender, body, and time for the selected number.</p>
+            <p className="note">Inbound messages stay hidden until your Twilio credentials are set. After that, this list shows the sender, body, and time for the selected number.</p>
           ) : null}
           {inboxError ? <p className="error">{inboxError}</p> : null}
           {connected && selected && inbox.length === 0 && !inboxError ? (
-            <p className="note">No inbound SMS in the last 30 days. Messaging has to be on before Telnyx can deliver texts to this number.</p>
+            <p className="note">No inbound SMS yet. Twilio only delivers texts to this number after A2P 10DLC is approved.</p>
           ) : null}
           <ul className="inbox">
             {inbox.map((message) => (

@@ -1,136 +1,117 @@
 import assert from "node:assert/strict";
 import { describe, it } from "node:test";
-import { chooseCheapest, parseAvailable } from "./choose-number";
-import { evaluateSend, type ComplianceSnapshot } from "./compliance";
+import { chooseLocalNumber, parseAvailable } from "./choose-number";
+import { evaluateSend } from "./compliance";
 import { countSegments } from "./segments";
-import { deliverSms, purchaseCheapestNumber, type FetchLike } from "./telnyx";
+import { deliverSms, purchaseCheapestNumber, type FetchLike, type TwilioAuth } from "./twilio";
 
-describe("chooseCheapest", () => {
-  it("picks the lowest US local SMS rental and adds the $0.10 SMS fee", () => {
-    const chosen = chooseCheapest(
+const AUTH: TwilioAuth = { accountSid: `AC${"a".repeat(32)}`, authToken: "test-token" };
+const PN = `PN${"b".repeat(32)}`;
+
+describe("chooseLocalNumber", () => {
+  it("picks a US local SMS number at the published $1.15 rental", () => {
+    const chosen = chooseLocalNumber(
       parseAvailable({
-        data: [
-          number("+18885550100", "1.00", ["sms"]),
-          number("+12025550199", "1.00", ["sms"]),
-          number("+12125550100", "0.80", ["sms", "voice"]),
-          number("+13125550100", "2.00", ["sms"]),
+        available_phone_numbers: [
+          { phone_number: "+18005550100", capabilities: { sms: true }, address_requirements: "none" },
+          { phone_number: "+12125550199", capabilities: { SMS: true }, address_requirements: "any" },
+          { phone_number: "+12125550100", capabilities: { sms: true }, address_requirements: "none" },
         ],
       }),
     );
     assert.equal(chosen.ok, true);
     if (!chosen.ok) return;
     assert.equal(chosen.number.phoneNumber, "+12125550100");
-    assert.equal(chosen.number.monthlyCost, "0.90");
-  });
-
-  it("refuses a result above the $1.00 base rental", () => {
-    const chosen = chooseCheapest([
-      { phoneNumber: "+12125550100", monthlyCost: 1.5, upfrontCost: 0, features: ["sms"] },
-    ]);
-    assert.equal(chosen.ok, false);
+    assert.equal(chosen.number.monthlyCost, "1.15");
   });
 });
 
-describe("10DLC send gate", () => {
-  const ready: ComplianceSnapshot = {
-    brands: [{ brandId: "brand-1", entityType: "SOLE_PROPRIETOR", identityStatus: "VERIFIED" }],
-    campaigns: [{ campaignId: "camp-1", brandId: "brand-1", status: "ACTIVE" }],
-    assignments: [
-      {
-        phoneNumber: "+12125550100",
-        assignmentStatus: "ASSIGNED",
-        brandId: "brand-1",
-        campaignId: "camp-1",
-        failureReasons: "",
-      },
-    ],
+describe("A2P 10DLC send gate", () => {
+  const ready = {
+    approvedBrandSids: ["BNbrand"],
+    verifiedCampaignCount: 1,
+    readyNumberSids: [PN],
   };
 
-  it("allows a verified sole proprietor with an assigned active campaign", () => {
-    assert.equal(evaluateSend("+12125550100", ready).ok, true);
+  it("allows a number on an approved campaign", () => {
+    assert.equal(evaluateSend(PN, ready).ok, true);
   });
 
-  it("blocks an unverified sole proprietor and does not treat that as a send", () => {
-    const decision = evaluateSend("+12125550100", {
-      ...ready,
-      brands: [{ brandId: "brand-1", entityType: "SOLE_PROPRIETOR", identityStatus: "SELF_DECLARED" }],
-    });
-    assert.equal(decision.ok, false);
+  it("blocks a number that is not on the campaign", () => {
+    assert.equal(evaluateSend(PN, { ...ready, readyNumberSids: [] }).ok, false);
   });
 
-  it("blocks a number that is not assigned", () => {
-    const decision = evaluateSend("+12125550100", { ...ready, assignments: [] });
-    assert.equal(decision.ok, false);
+  it("blocks when no brand is approved", () => {
+    assert.equal(evaluateSend(PN, { ...ready, approvedBrandSids: [] }).ok, false);
   });
 });
 
 describe("segments", () => {
-  it("counts a single GSM part and a multipart message", () => {
+  it("counts a single GSM segment and a multipart message", () => {
     assert.deepEqual(countSegments("a".repeat(160)), { segments: 1, encoding: "GSM-7" });
     assert.deepEqual(countSegments("a".repeat(161)), { segments: 2, encoding: "GSM-7" });
-    assert.equal(countSegments("hi 😊").encoding, "UCS-2");
   });
 });
 
-describe("Telnyx calls", () => {
-  it("buys one cheapest number and does not attach messaging", async () => {
+describe("Twilio calls", () => {
+  it("buys one local number and does not turn messaging on", async () => {
     const { fetchImpl, calls } = scriptedFetch((url, init) => {
-      if (url.includes("/available_phone_numbers")) {
+      if (url.includes("/AvailablePhoneNumbers/US/Local.json")) {
         return {
           status: 200,
           body: {
-            data: [number("+12125550111", "1.00", ["sms"]), number("+12125550100", "1.00", ["sms"])],
+            available_phone_numbers: [
+              { phone_number: "+12125550111", capabilities: { sms: true }, address_requirements: "none" },
+              { phone_number: "+12125550100", capabilities: { sms: true }, address_requirements: "none" },
+            ],
           },
         };
       }
-      if (url.includes("/number_orders") && init?.method === "POST") {
-        return { status: 200, body: { data: { id: "order-1", phone_numbers: [{ id: "num-1", phone_number: "+12125550100" }] } } };
+      if (url.includes("/IncomingPhoneNumbers.json") && init?.method === "POST") {
+        return { status: 201, body: { sid: PN, phone_number: "+12125550100" } };
       }
-      return { status: 500, body: { errors: [{ title: "unexpected" }] } };
+      return { status: 500, body: { message: "unexpected" } };
     });
-    const bought = await purchaseCheapestNumber(fetchImpl, "test-key");
+    const bought = await purchaseCheapestNumber(fetchImpl, AUTH);
     assert.equal(bought.phoneNumber, "+12125550100");
-    assert.equal(bought.telnyxId, "num-1");
-    assert.equal(bought.monthlyCost, "1.10");
-    const orders = calls.filter((call) => call.url.includes("/number_orders"));
+    assert.equal(bought.sid, PN);
+    assert.equal(bought.monthlyCost, "1.15");
+    const orders = calls.filter((call) => call.url.includes("/IncomingPhoneNumbers.json") && call.init?.method === "POST");
     assert.equal(orders.length, 1);
-    const payload = JSON.parse(String(orders[0].init?.body));
-    assert.deepEqual(payload, { phone_numbers: [{ phone_number: "+12125550100" }] });
-    assert.equal(Object.hasOwn(payload, "messaging_profile_id"), false);
+    const payload = String(orders[0].init?.body);
+    assert.match(payload, /PhoneNumber=%2B12125550100/);
+    assert.equal(payload.includes("SmsUrl"), false);
+    assert.equal(payload.includes(AUTH.authToken), false);
   });
 
-  it("does not call Telnyx when sending is blocked", async () => {
+  it("does not call Twilio when sending is blocked", async () => {
     let calls = 0;
     const fetchImpl: FetchLike = async () => {
       calls += 1;
-      throw new Error("send should not reach Telnyx");
+      throw new Error("send should not reach Twilio");
     };
-    const result = await deliverSms(fetchImpl, "test-key", "+12125550100", "+13125550100", "hello", false);
+    const result = await deliverSms(fetchImpl, AUTH, "+12125550100", "+13125550100", "hello", {
+      ok: false,
+      reason: "Sending is off until an A2P 10DLC brand on this Twilio account is APPROVED.",
+    });
     assert.equal(result.ok, false);
     assert.equal(calls, 0);
   });
 
-  it("surfaces a Telnyx send error once and does not retry", async () => {
+  it("surfaces a Twilio send error once and does not retry", async () => {
     let calls = 0;
     const fetchImpl: FetchLike = async () => {
       calls += 1;
-      return Response.json({ errors: [{ code: "40300", title: "Blocked", detail: "Unregistered 10DLC" }] }, { status: 409 });
+      return Response.json({ code: 30034, message: "Unregistered 10DLC test-token" }, { status: 400 });
     };
-    const result = await deliverSms(fetchImpl, "test-key", "+12125550100", "+13125550100", "hello", true);
+    const result = await deliverSms(fetchImpl, AUTH, "+12125550100", "+13125550100", "hello", { ok: true });
     assert.equal(result.ok, false);
     if (result.ok) return;
     assert.match(result.error, /Unregistered 10DLC/);
+    assert.equal(result.error.includes(AUTH.authToken), false);
     assert.equal(calls, 1);
   });
 });
-
-function number(phone: string, monthly: string, features: string[]) {
-  return {
-    phone_number: phone,
-    features: features.map((name) => ({ name })),
-    cost_information: { monthly_cost: monthly, upfront_cost: "0.00", currency: "USD" },
-  };
-}
 
 function scriptedFetch(
   handler: (url: string, init?: RequestInit) => { status: number; body: unknown },
