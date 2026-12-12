@@ -3,6 +3,7 @@ import { evaluateSend, type SendDecision, type TwilioCompliance } from "./compli
 
 const API_ORIGIN = "https://api.twilio.com";
 const MESSAGING_ORIGIN = "https://messaging.twilio.com";
+const MESSAGING_SERVICE_SID = /^MG[0-9a-fA-F]{32}$/;
 
 export type FetchLike = (url: string, init?: RequestInit) => Promise<Response>;
 
@@ -115,7 +116,7 @@ export async function loadCompliance(fetchImpl: FetchLike, auth: TwilioAuth): Pr
   const serviceSids = arrayField(services.body, "services")
     .concat(arrayField(services.body, "data"))
     .map((row) => text(row, "sid"))
-    .filter((sid) => sid.startsWith("MG"))
+    .filter((sid) => MESSAGING_SERVICE_SID.test(sid))
     .slice(0, 5);
 
   const ready = new Set<string>();
@@ -124,9 +125,12 @@ export async function loadCompliance(fetchImpl: FetchLike, auth: TwilioAuth): Pr
     const campaigns = await callTwilio(
       fetchImpl,
       auth,
-      `${MESSAGING_ORIGIN}/v1/Services/${serviceSid}/UsAppToPerson?PageSize=20`,
+      `${MESSAGING_ORIGIN}/v1/Services/${serviceSid}/Compliance/Usa2p?PageSize=20`,
     );
-    if (!campaigns.ok) throw new TwilioError(campaigns.status, campaigns.message);
+    if (!campaigns.ok) {
+      if (campaigns.status === 404) continue;
+      throw new TwilioError(campaigns.status, campaigns.message);
+    }
     const verified = arrayField(campaigns.body, "data")
       .concat(arrayField(campaigns.body, "compliance"))
       .concat(arrayField(campaigns.body, "us_app_to_person"))
@@ -138,7 +142,10 @@ export async function loadCompliance(fetchImpl: FetchLike, auth: TwilioAuth): Pr
       auth,
       `${MESSAGING_ORIGIN}/v1/Services/${serviceSid}/PhoneNumbers?PageSize=50`,
     );
-    if (!numbers.ok) throw new TwilioError(numbers.status, numbers.message);
+    if (!numbers.ok) {
+      if (numbers.status === 404) continue;
+      throw new TwilioError(numbers.status, numbers.message);
+    }
     for (const row of arrayField(numbers.body, "phone_numbers").concat(arrayField(numbers.body, "data"))) {
       const sid = text(row, "sid") || text(row, "phone_number_sid");
       if (sid.startsWith("PN")) ready.add(sid);

@@ -1,6 +1,6 @@
 import { json, rejectCrossSite } from "@/lib/http";
 import { rememberNumber, storedNumbers } from "@/lib/numbers-store";
-import { listOwnedNumbers, loadCompliance, messagingFor, purchaseCheapestNumber, twilioAuth, TwilioError } from "@/lib/twilio";
+import { listOwnedNumbers, purchaseCheapestNumber, twilioAuth, TwilioError } from "@/lib/twilio";
 import { ownerKey, requireViewer } from "@/lib/viewer";
 
 export const runtime = "nodejs";
@@ -15,22 +15,15 @@ export async function GET(request: Request) {
   if (!auth) return json({ connected: false, numbers: [] });
   try {
     const owner = ownerKey(viewer);
-    const [owned, stored, compliance] = await Promise.all([
-      listOwnedNumbers(fetch, auth),
-      storedNumbers(owner),
-      loadCompliance(fetch, auth),
-    ]);
+    const [owned, stored] = await Promise.all([listOwnedNumbers(fetch, auth), storedNumbers(owner)]);
     const costs = new Map(stored.map((row) => [row.e164, row.monthly_cost]));
-    const numbers = owned.map((number) => {
-      const label = messagingFor(number.sid, compliance);
-      return {
-        e164: number.e164,
-        sid: number.sid,
-        monthlyCost: costs.get(number.e164) ?? null,
-        messaging: label.messaging,
-        messagingDetail: label.messagingDetail,
-      };
-    });
+    const numbers = owned.map((number) => ({
+      e164: number.e164,
+      sid: number.sid,
+      monthlyCost: costs.get(number.e164) ?? null,
+      messaging: "off" as const,
+      messagingDetail: "Messaging stays off until A2P 10DLC is approved. Send checks that on your account before it places a message.",
+    }));
     return json({ connected: true, numbers });
   } catch (error) {
     return carrierFailure(error);

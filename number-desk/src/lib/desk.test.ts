@@ -3,7 +3,7 @@ import { describe, it } from "node:test";
 import { chooseLocalNumber, parseAvailable } from "./choose-number";
 import { evaluateSend } from "./compliance";
 import { countSegments } from "./segments";
-import { deliverSms, purchaseCheapestNumber, type FetchLike, type TwilioAuth } from "./twilio";
+import { deliverSms, listOwnedNumbers, loadCompliance, purchaseCheapestNumber, type FetchLike, type TwilioAuth } from "./twilio";
 
 const AUTH: TwilioAuth = { accountSid: `AC${"a".repeat(32)}`, authToken: "test-token" };
 const PN = `PN${"b".repeat(32)}`;
@@ -96,6 +96,34 @@ describe("Twilio calls", () => {
     });
     assert.equal(result.ok, false);
     assert.equal(calls, 0);
+  });
+
+  it("lists incoming numbers without calling a messaging service", async () => {
+    const urls: string[] = [];
+    const fetchImpl: FetchLike = async (url) => {
+      urls.push(url);
+      if (url.includes("/IncomingPhoneNumbers.json")) {
+        return Response.json({ incoming_phone_numbers: [{ sid: PN, phone_number: "+12125550100" }] });
+      }
+      throw new Error(`list should not call ${url}`);
+    };
+    const owned = await listOwnedNumbers(fetchImpl, AUTH);
+    assert.deepEqual(owned, [{ e164: "+12125550100", sid: PN }]);
+    assert.equal(urls.some((url) => url.includes("/v1/Services")), false);
+  });
+
+  it("does not request a messaging service id that is not on the account", async () => {
+    const urls: string[] = [];
+    const missing = "MGa3129bfff5861f413438";
+    const fetchImpl: FetchLike = async (url) => {
+      urls.push(url);
+      if (url.includes("/BrandRegistrations")) return Response.json({ data: [] });
+      if (url.includes("/v1/Services?")) return Response.json({ services: [{ sid: missing }] });
+      return Response.json({ code: 20404, message: `The requested resource ${url} was not found` }, { status: 404 });
+    };
+    const compliance = await loadCompliance(fetchImpl, AUTH);
+    assert.deepEqual(compliance.readyNumberSids, []);
+    assert.equal(urls.some((url) => url.includes(missing)), false);
   });
 
   it("surfaces a Twilio send error once and does not retry", async () => {

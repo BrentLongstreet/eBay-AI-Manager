@@ -160,7 +160,7 @@ export default function Page() {
   }
 
   const buyDisabled = !connected || preview || buying;
-  const sendDisabled = !connected || preview || sending || !selected || selected.messaging !== "ready" || text.trim() === "";
+  const sendDisabled = !connected || preview || sending || !selected || text.trim() === "";
 
   return (
     <main className="desk">
@@ -168,8 +168,8 @@ export default function Page() {
         <h1>Number desk</h1>
         <p>US local SMS on your own Twilio account. $1.15 a month, $0.0083 per segment each way, plus carrier fees.</p>
       </header>
-      {session?.simulated ? (
-        <p className="banner">This local viewer is simulated. Nothing here is a signed-in Twilio account.</p>
+      {session?.simulated && !connected ? (
+        <p className="banner">Twilio is not connected yet. Set TWILIO_ACCOUNT_SID and TWILIO_AUTH_TOKEN in the environment, then restart the desk.</p>
       ) : null}
       {loadError ? <p className="error">{loadError}</p> : null}
       <div className="grid">
